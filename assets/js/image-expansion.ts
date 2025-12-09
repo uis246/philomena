@@ -161,20 +161,59 @@ export function pickAndResize(elem: ImageTargetElement) {
       video.className = 'image-partscaled';
     }
   } else {
-    const picture = document.createElement('picture');
-    const img = document.createElement('img');
-    picture.appendChild(img);
-    img.id = 'image-display';
-    img.src = uri;
-    if (version === 'full') {
-      // Let layout engine know image size before it arrives
-      img.width = imageWidth;
-      img.height = imageHeight;
+    if (scaled === 'false') {
     }
-    if (scaled === 'true') {
-      img.className = 'image-scaled';
-    } else if (scaled === 'partscaled') {
-      img.className = 'image-partscaled';
+    const picture = document.createElement('picture');
+    if (store.get<boolean>('serve_hidpi') || scaled !== 'true') {
+      const img = document.createElement('img');
+      picture.appendChild(img);
+      img.id = 'image-display';
+      img.src = uri;
+      if (version === 'full') {
+        // Let layout engine know image size before it arrives
+        img.width = imageWidth;
+        img.height = imageHeight;
+      }
+      if (scaled === 'true') {
+        img.className = 'image-scaled';
+      } else if (scaled === 'partscaled') {
+        img.className = 'image-partscaled';
+      }
+    } else {
+      picture.className = 'image-scaled';
+      picture.id = 'image-display';
+      // Let's construct a source list
+      function addSource(pic, kind) {
+        const src = document.createElement('source');
+	src.srcset = uris[kind];
+	if (kind === 'full') {
+	  // I only know how full resolution works
+	  src.width = imageWidth;
+	  src.height = imageHeight;
+	}
+	pic.appendChild(src);
+	return pic;
+      }
+      if (imageHeight > 1024 && imageHeight > 2.5 * imageWidth) {
+        // Treat as comic-sized dimensions..
+        const tall = addSource(picture, 'tall');
+	tall.media = '(width > 1024)';
+      }
+
+      for (const [version, [versionWidth, versionHeight]] of imageVersions) {
+        const maxWidth = Math.min(imageWidth, versionWidth);
+        const maxHeight = Math.min(imageHeight, versionHeight);
+	const currentVersion = addSource(picture, version);
+	currentVersion.media = `(width < ${maxWidth}), (height < ${maxHeight})`;
+      }
+
+      // Add fallback source
+      if (imageSize <= 26_214_400) {
+        addSource(picture, 'full');
+      } else {
+        // Assuming last imageVersions is large
+        picture.lastChild.media = '';
+      }
     }
     if (elem.children.length === 1 && elem.children[0].isEqualNode(picture)) return;
 
@@ -194,12 +233,18 @@ function bindImageForClick(target: ImageTargetElement) {
       target.setAttribute('data-scaled', 'partscaled');
     } else if (currentScaled === 'partscaled') {
       target.setAttribute('data-scaled', 'false');
+      //Fast path resize
+      const img = target.querySelector(':scope > picture > img.image-partscaled');
+      if(img) {
+        img.classList.remove('image-partscaled');
+	return;
+      }
     } else {
       target.setAttribute('data-scaled', 'true');
     }
 
     pickAndResize(target);
-  });
+  }, {passive: true});
 }
 
 /**
@@ -216,8 +261,13 @@ export function bindImageTarget(node: Pick<Document, 'querySelectorAll'> = docum
 
     bindImageForClick(target);
 
+    if (target.dataset.mimeType.startsWith('image/') && !store.get<boolean>('serve_hidpi')) {
+      // We let browser select correct size with picture sources
+      return;
+    }
+
     window.addEventListener('resize', () => {
       pickAndResize(target);
-    });
+    }, {passive: true});
   });
 }
